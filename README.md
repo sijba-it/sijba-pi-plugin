@@ -113,3 +113,22 @@ setting via `api=`, not per-project — switching provider means adding
 another entry to `apis.json` and pointing a *different* catalog plugin
 (e.g. `pi-anthropic`) at it, since `--provider` and its API key are
 resolved once per plugin, not per project.
+
+## Showing images
+
+The agent marks images it wants the user to see; the plugin uploads exactly those files to Core
+(`POST /api/upload`) and sends only their ids with the reply. The app fetches the picture itself when it
+needs it (message metadata never contains image data).
+
+- a `sijba-attach` block, one path per line:
+
+  ````
+  ```sijba-attach
+  path/to/image.png
+  ```
+  ````
+- or a markdown image with a local path: `![caption](path/to/image.png)` (markdown images inside code are examples and are not sent)
+
+Only png/jpg/gif/webp files inside `WORK_DIR` (symlinks resolved), up to 20 MB, at most 6 per reply;
+URLs and paths outside the project folder are ignored. The marker is removed from the visible text.
+A fresh pi conversation (first turn after the plugin starts, or after `/reset`) gets a short hint about this in front of its first prompt (`SESSION_HINT`).
