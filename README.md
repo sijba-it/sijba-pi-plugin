@@ -80,6 +80,10 @@ host `docker login ghcr.io`-ed with a token that has `read:packages`).
 - `/reset` — abandons the current pi session id and starts a fresh one on
   the next turn (no prior context). The old session file stays on disk,
   just never `--session-id`'d again.
+- `/session [name]` — show the pi session this project continues, or continue another one by name
+  (created if it does not exist). It is kept in `WORK_DIR/.pi.json`, so the session chosen by `/reset`
+  or `/session` survives a restart of the plugin (together with the flag that the agent was already told
+  how to show an image).
 - `/model [name]` — no argument shows the current effective model and
   where it came from; with an argument, sets it for *this project only*
   (written to `WORK_DIR/.pi.json`, read fresh every turn, no restart

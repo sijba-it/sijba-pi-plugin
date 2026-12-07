@@ -114,6 +114,27 @@ def _save_config(cfg: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
 
 
+# The pi session this project continues (--session-id) and whether it was already told how to show an
+# image. Kept in CONFIG_PATH so a restart of the plugin picks the same session up again: the default
+# name is stable, but /reset moves to a new name, which would otherwise be forgotten on restart.
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+
+
+def saved_session() -> tuple[str | None, bool]:
+    cfg = _load_config()
+    sid = cfg.get("session_id")
+    return (sid if isinstance(sid, str) and _SESSION_ID_RE.match(sid) else None), bool(cfg.get("hinted"))
+
+
+def save_session(session_id: str, hinted: bool) -> None:
+    try:
+        cfg = _load_config()
+        cfg["session_id"], cfg["hinted"] = session_id, hinted
+        _save_config(cfg)
+    except OSError as exc:
+        _log(f"could not save session to {CONFIG_PATH}: {exc}")
+
+
 def current_model() -> str:
     return _load_config().get("model") or DEFAULT_MODEL
 
@@ -321,9 +342,12 @@ async def _upload_images(paths: list[Path]) -> list[dict]:
 class PiSession:
     def __init__(self, work_dir: Path):
         self.work_dir = work_dir
-        self.session_id = f"sijba-{PROJECT_NAME}"
+        saved_id, saved_hinted = saved_session()
+        self.session_id = saved_id or f"sijba-{PROJECT_NAME}"
         self.current_proc: asyncio.subprocess.Process | None = None
-        self._hinted = False  # has this conversation been told how to show an image yet?
+        self._hinted = saved_hinted  # has this conversation been told how to show an image yet?
+        if saved_id:
+            _log(f"Pi session: resuming saved session {saved_id}")
 
     async def reset(self) -> None:
         """No API call to "clear" a pi session — start a differently-named
@@ -332,6 +356,7 @@ class PiSession:
         inspectable, just never --session-id'd again)."""
         self.session_id = f"sijba-{PROJECT_NAME}-{int(time.time())}"
         self._hinted = False
+        save_session(self.session_id, False)
         _log(f"Pi session reset -> {self.session_id}")
 
     async def kill(self) -> bool:
@@ -358,7 +383,9 @@ class PiSession:
             "--session-id", self.session_id,
             "--", text if self._hinted else SESSION_HINT + text,
         ]
-        self._hinted = True
+        if not self._hinted:
+            self._hinted = True
+            save_session(self.session_id, True)
         env = dict(os.environ)
         env[_provider_env_var(AI_API_NAME)] = AI_API_KEY
 
@@ -675,6 +702,22 @@ class PluginClient:
             await self.ws.close()
             return True
 
+        if cmd == "session":
+            arg = rest.strip()
+            sid = self.session.session_id
+            if not arg:
+                reply = f"Session {sid} (kept in {CONFIG_PATH.name}, survives restarts)."
+            elif _SESSION_ID_RE.match(arg):
+                self.session.session_id = arg
+                self.session._hinted = False  # unknown conversation: tell it once
+                save_session(arg, False)
+                reply = f"Session set to {arg} - the next message continues it (created if it does not exist)."
+            else:
+                reply = "Usage: /session [<name>] - letters, digits, . _ - (up to 80)."
+            self._remember_reply(envelope_id, reply)
+            await self._reply(channel_id, envelope_id, reply)
+            return True
+
         if cmd == "reset":
             await self.session.reset()
             reply = f"{PROJECT_NAME} reset — next message starts a fresh pi session, no prior context."
@@ -683,7 +726,7 @@ class PluginClient:
             return True
 
         if cmd:
-            reply = "Unsupported here: /archive, /pause, /reset, /kill, /model [name], /log [n]. Anything else — just plain text."
+            reply = "Unsupported here: /archive, /pause, /reset, /kill, /session [name], /model [name], /log [n]. Anything else — just plain text."
             self._remember_reply(envelope_id, reply)
             await self._reply(channel_id, envelope_id, reply)
             return True
