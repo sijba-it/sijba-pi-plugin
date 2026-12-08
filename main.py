@@ -399,10 +399,11 @@ class PiSession:
             final_text = ""
             model_used = model
             usage: dict = {}
+            model_error = ""
             stderr_buf = bytearray()
 
             async def _pump_stdout() -> None:
-                nonlocal final_text, model_used, usage
+                nonlocal final_text, model_used, usage, model_error
                 async for line in _iter_json_lines(proc.stdout):
                     try:
                         event = json.loads(line)
@@ -443,6 +444,12 @@ class PiSession:
                         final_text = _truncate(final_text)
                         model_used = msg.get("model", model_used)
                         usage = msg.get("usage") or {}
+                        # A failed model call (bad API key, no credit, unknown
+                        # model) ends the turn with stopReason "error" and no
+                        # content; pi still exits 0. Without this the user got
+                        # "(no output)" and no hint why.
+                        if msg.get("stopReason") == "error":
+                            model_error = str(msg.get("errorMessage") or "model call failed")
 
             async def _pump_stderr() -> None:
                 while True:
@@ -466,6 +473,10 @@ class PiSession:
                 detail = stderr_text or f"exited {proc.returncode}, no output"
                 _log(f"invocation failed (exit {proc.returncode})")
                 return {"text": f"Error: pi failed — {_truncate(detail, 800)}"}
+
+            if model_error and not final_text:
+                _log(f"model error: {model_error}")
+                return {"text": f"Error: the model call failed ({model_used}) — {_truncate(model_error, 500)}"}
 
             return {"text": final_text or "(no output)", "model": model_used, "usage": usage}
         except asyncio.TimeoutError:
